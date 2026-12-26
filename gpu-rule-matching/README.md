@@ -64,19 +64,19 @@ The first three files share these columns: start time of the sweep, host, backen
 You need Ubuntu, an NVIDIA GPU with its driver, and a normal user account with sudo. `gpu-install` installs packages and a system service that listens on UDP port 9000, so read the script first. Results go to `~/aquafw/`, and each run adds to the CSV that is there, so start with no old CSV files.
 
 ```bash
-./aquafw.sh gpu-install     # build, then check that GPU and CPU give the same answers
-./aquafw.sh bench noop      # harness overhead
-./aquafw.sh bench membw     # memory bandwidth
-./aquafw.sh bench gpu       # 100 to 1,000,000 rules; then the same with cpu and cpumt
-./aquafw.sh bench tss       # tuple space search, both rule sets
+bash aquafw.sh gpu-install     # build, then check that GPU and CPU give the same answers
+bash aquafw.sh bench noop      # harness overhead
+bash aquafw.sh bench membw     # memory bandwidth
+bash aquafw.sh bench gpu       # 100 to 1,000,000 rules; then the same with cpu and cpumt
+bash aquafw.sh bench tss       # tuple space search, both rule sets
 ```
 
 These extra sweeps are also in `bench_results.csv`. Run the first one with `cpu` and `cpumt` as well.
 
 ```bash
-./aquafw.sh bench gpu --sizes 100000,150000,200000,250000 --batches 1024
-./aquafw.sh bench gpu --sizes 120000,128000,131072,132000,136000,144000 --batches 1024
-./aquafw.sh bench gpu --sizes 144000,136000,134000,132000,131072,128000,124000,120000,110000 --batches 1024
+bash aquafw.sh bench gpu --sizes 100000,150000,200000,250000 --batches 1024
+bash aquafw.sh bench gpu --sizes 120000,128000,131072,132000,136000,144000 --batches 1024
+bash aquafw.sh bench gpu --sizes 144000,136000,134000,132000,131072,128000,124000,120000,110000 --batches 1024
 ```
 
 ## Rebuild the paper's numbers
