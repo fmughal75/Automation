@@ -1,0 +1,19 @@
+# AQUA-FW enforcement on fw1. Established traffic is fast-pathed by the kernel.
+# New flows are queued to the agent. No "bypass" flag: if the agent dies, new flows are dropped (fail closed).
+table inet aqua {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    ct state established,related accept
+    iifname "lo" accept
+    ip protocol icmp accept
+    tcp dport 22 ip saddr 172.20.20.0/24 accept
+    tcp dport 9806 ip saddr 172.20.20.0/24 accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+    ct state invalid counter drop
+    ct state established,related counter accept
+    ct state new meta l4proto { tcp, udp, icmp } counter queue num 0
+    counter drop
+  }
+}

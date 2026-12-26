@@ -1,0 +1,19 @@
+# Build output
+*.o
+*.so
+__pycache__/
+*.pyc
+
+# Files made when the paper is rebuilt
+paper/*.csv
+paper/paper.tex
+paper/paper.pdf
+paper/fig1.pdf
+paper/*.aux
+paper/*.log
+paper/*.out
+
+# Local settings and keys
+.env
+*.pem
+*.key

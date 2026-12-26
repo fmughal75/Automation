@@ -1,0 +1,7 @@
+# AQUA-FW policy. First match wins, top to bottom. Same intent as the static fw1 policy.
+# Only NEW flows are evaluated; replies are handled by connection tracking on the firewall.
+default: deny
+rules:
+  - { name: prod-icmp, src: 10.10.0.0/16, proto: icmp, action: allow }
+  - { name: prod-web,  src: 10.10.0.0/16, proto: tcp,  dport: [80, 443], action: allow }
+  - { name: prod-dns,  src: 10.10.0.0/16, proto: udp,  dport: 53, action: allow }
