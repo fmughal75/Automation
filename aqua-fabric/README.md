@@ -18,7 +18,7 @@ Watch the whole lab in 75 seconds: [docs/aqua-fabric-75s.mp4](docs/aqua-fabric-7
 - **Provision page.** VLANs, subnets, ports, leaves and firewall rules from the dashboard, with a preview before anything changes.
 - **Ops agent, "Own" mode.** Claude can decide the requests that used to wait for a person, inside limits that are fixed in the code.
 
-Added later the same day, after the pictures and the video were made, so they don't show it:
+Added later the same day. The video and the dashboard pictures were made before this, so they don't show it:
 
 - **Intrusion prevention and malware checks.** Suricata runs beside each firewall, with ClamAV for files. See [Security checks behind the rules](#security-checks-behind-the-rules).
 - **Signed GPU messages.** The GPU nodes and firewalls only accept messages signed with a shared key.
@@ -74,7 +74,7 @@ Know the limits:
 
 ![What each firewall has](docs/what-each-firewall-has.png)
 
-The picture was made before intrusion prevention and malware checks were added. Features only, taken from public documents. Nothing was measured against a commercial firewall.
+Features only. The commercial columns are taken from public documents. Nothing was measured against a commercial firewall.
 
 ## The dashboard
 
