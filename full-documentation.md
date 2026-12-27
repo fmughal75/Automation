@@ -135,7 +135,7 @@ Install-ADDSForest `
   -ForestMode "WinThreshold" `
   -DomainMode "WinThreshold" `
   -InstallDns:$true `
-  -SafeModeAdministratorPassword (ConvertTo-SecureString "YourDSRMPassword123!" -AsPlainText -Force) `
+  -SafeModeAdministratorPassword (ConvertTo-SecureString "<your-password>" -AsPlainText -Force) `
   -Force:$true
 ```
 
@@ -253,8 +253,8 @@ Each switch was bootstrapped via console with management access before AVD autom
 enable
 configure
 hostname <HOSTNAME>
-username admin privilege 15 role network-admin secret admin
-enable password admin
+username admin privilege 15 role network-admin secret <your-password>
+enable password <your-password>
 service routing protocols model multi-agent
 management api http-commands
    protocol https
@@ -298,10 +298,10 @@ all:
     ansible_httpapi_use_ssl: true
     ansible_httpapi_validate_certs: false
     ansible_user: admin
-    ansible_password: admin
+    ansible_password: <your-password>
     ansible_become: true
     ansible_become_method: enable
-    ansible_become_password: admin
+    ansible_become_password: <your-password>
   children:
     DC1_FABRIC:
       children:
@@ -456,11 +456,11 @@ The CVP web UI device onboarding kept failing with "Error received from device" 
 from cvprac.cvp_client import CvpClient
 
 client = CvpClient()
-client.connect(['192.168.86.55'], 'cvpadmin', 'Test1234')
+client.connect(['192.168.86.55'], 'cvpadmin', '<your-password>')
 
 for ip, name in [('192.168.86.100','SPINE-01'), ('192.168.86.101','SPINE-02'),
                  ('192.168.86.110','LEAF-01'), ('192.168.86.111','LEAF-02')]:
-    client.api.retry_add_to_inventory(ip, name, username='admin', password='admin')
+    client.api.retry_add_to_inventory(ip, name, username='admin', password='<your-password>')
 ```
 
 ### 8.6 Key Lessons from CVP Onboarding
@@ -560,7 +560,7 @@ SNMP was enabled on all Arista switches for Prometheus scraping:
 
 ```bash
 ansible -i inventory.yml all -m arista.eos.eos_config \
-  -a "lines='snmp-server community public ro'"
+  -a "lines='snmp-server community <your-community> ro'"
 ```
 
 The SNMP exporter uses a custom `snmp.yml` with BGP4-MIB for collecting:
@@ -649,7 +649,7 @@ N8N_PORT=5678
 WEBHOOK_URL=http://192.168.86.90:5678/
 N8N_SECURE_COOKIE=false
 N8N_METRICS=true
-N8N_API_KEY=aiops-lab-key-2026
+N8N_API_KEY=<your-api-key>
 ```
 
 ### 11.4 Pipeline Challenges and Resolutions
