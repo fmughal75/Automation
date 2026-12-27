@@ -4,7 +4,7 @@ Network automation labs and GPU packet-classification research by Faisal Mughal.
 
 ## AQUA Fabric (current lab)
 
-[`aqua-fabric/`](aqua-fabric/) holds the full lab: EVPN-VXLAN fabric, two active GPU-assisted firewalls, SD-WAN, wireless controller, dashboard and an operations agent that can let Claude decide. It has pictures, a 75-second video and a list of what is and isn't tested.
+[`aqua-fabric/`](aqua-fabric/) holds the full lab: EVPN-VXLAN fabric, two active GPU-assisted firewalls with intrusion prevention and malware checks, SD-WAN, wireless controller, dashboard and an operations agent that can let Claude decide. It has pictures, a 75-second video and a list of what is and isn't tested.
 
 ## GPU rule matching (current)
 

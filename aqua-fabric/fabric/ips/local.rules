@@ -1,0 +1,5 @@
+# AQUA's own test signatures. They only fire on traffic that the test script makes itself.
+alert http any any -> any any (msg:"AQUA IPS test attack"; flow:established,to_server; http.user_agent; content:"AQUA-IPS-TEST"; classtype:attempted-admin; sid:9000001; rev:1;)
+alert http any any -> any any (msg:"AQUA IPS test shellshock"; flow:established,to_server; http.header; content:"() {"; content:"|3b|"; distance:0; classtype:attempted-admin; sid:9000002; rev:1;)
+alert http any any -> any any (msg:"AQUA malware test file (EICAR)"; flow:established,to_client; file.data; content:"EICAR-STANDARD-ANTIVIRUS-TEST-FILE"; classtype:trojan-activity; sid:9000003; rev:1;)
+alert http any any -> any any (msg:"AQUA known bad file"; flow:established; filesha256:badfiles.list; classtype:trojan-activity; sid:9000004; rev:1;)

@@ -1,0 +1,52 @@
+%YAML 1.1
+---
+# HOME_NET is given on the command line. Laid over Suricata's own suricata.yaml with --include. Only what this lab needs to differ.
+nfq:
+  mode: accept
+  bypass-mark: 0x40000
+  bypass-mask: 0x40000
+  fail-open: yes
+# connections that were open before this started must carry on, and running out of memory must not cut traffic
+exception-policy: ignore
+stream:
+  memcap: 64mb
+  checksum-validation: no
+  inline: auto
+  midstream: false
+  midstream-policy: ignore
+  drop-invalid: no                 # after a failover the other firewall only sees the middle of a connection. The rules still block
+  bypass: yes
+  reassembly:
+    memcap: 128mb
+    depth: 10mb
+    toserver-chunk-size: 2560
+    toclient-chunk-size: 2560
+default-rule-path: /rules
+rule-files:
+  - suricata.rules
+  - local.rules
+  - apps.rules
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      types:
+        - alert: {tagged-packets: no}
+        - drop: {alerts: yes, flows: start}
+        - http: {extended: no}
+        - tls: {extended: yes}
+        - dns: {version: 3}
+        - ssh
+        - files: {force-magic: yes, force-hash: [sha256]}
+        - flow
+        - stats: {totals: yes, threads: no}
+  - file-store:
+      version: 2
+      enabled: yes
+      dir: /var/log/suricata/files
+      force-filestore: yes
+      max-open-files: 256
+unix-command:
+  enabled: yes
+  filename: /var/run/suricata/cmd.sock

@@ -575,7 +575,7 @@ put service/aqua_service.py <<'AQUA_EOF_3'
 #!/usr/bin/env python3
 """AQUA-FW verdict service. Runs on a GPU node (or anywhere with --backend cpu).
 Receives batches of new-flow 5-tuples over UDP, evaluates every rule on the GPU, returns verdicts."""
-import argparse, hashlib, os, signal, socket, struct, sys, time
+import argparse, hashlib, hmac, os, signal, socket, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aqua_rules as ar
 
@@ -615,10 +615,36 @@ sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind((host or "0.0.0.0", int(port)))
 print("listening on %s" % a.listen, flush=True)
 
+KEYFILE = os.path.join(here, "..", "gpu.key")              # signed messages. With gpu.key.only beside it, unsigned questions get no verdict
+KEY = bytes.fromhex(open(KEYFILE).read().strip()) if os.path.exists(KEYFILE) else b""
+ONLY = os.path.exists(KEYFILE + ".only")
+if ONLY and not KEY:
+    raise SystemExit("gpu.key.only is there, but gpu.key is missing or empty")
+print("signed messages: %s" % ("required" if ONLY else "accepted" if KEY else "off"), flush=True)
+
+
+class Signed:
+    """Answers are signed over the question's own random number, so an old or made-up answer never fits."""
+    def __init__(self, nonce):
+        self.nonce = nonce
+
+    def sendto(self, d, peer):
+        plain.sendto(b"AS" + self.nonce + d + hmac.new(KEY, b"R" + self.nonce + d, hashlib.sha256).digest()[:16], peer)
+
+
+plain = sock
 served, flows, t0 = 0, 0, time.time()
 while True:
-    data, peer = sock.recvfrom(65535)
+    data, peer = plain.recvfrom(65535)
+    sock = plain
     try:
+        if KEY and data[:2] == b"AS" and len(data) >= 26:
+            nonce, inner = data[2:10], data[10:-16]
+            if not hmac.compare_digest(hmac.new(KEY, b"Q" + nonce + inner, hashlib.sha256).digest()[:16], data[-16:]):
+                continue
+            data, sock = inner, Signed(nonce)
+        elif ONLY:
+            continue
         magic, typ, count, seq = struct.unpack_from(HDR, data, 0)
         if magic != b"AQ":
             continue
@@ -1090,7 +1116,7 @@ put agent/aqua_agent.py <<'AQUA_EOF_5'
 """AQUA-FW inline agent. Runs as a sidecar in fw1's network namespace.
 nftables sends the first packet of every NEW flow to NFQUEUE; this agent asks the GPU node for a verdict.
 Allowed flows are then tracked by the kernel, so replies and later packets never come back here."""
-import hashlib, http.server, os, socket, struct, subprocess, sys, threading, time
+import hashlib, hmac, http.server, os, socket, struct, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aqua_rules as ar
 try:
@@ -1130,6 +1156,30 @@ def inc(key, v=1.0):
         M[key] = M.get(key, 0.0) + v
 
 
+KEYFILE = os.environ.get("GPU_KEY", "/guard/gpu.key")        # there = every question and answer is signed, anything else is ignored
+KEY = bytes.fromhex(open(KEYFILE).read().strip()) if os.path.exists(KEYFILE) else b""
+
+
+def ask(sock, pkt):
+    """Sends one question. Returns its random number, which the answer has to carry."""
+    if not KEY:
+        sock.send(pkt)
+        return b""
+    n = os.urandom(8)
+    sock.send(b"AS" + n + pkt + hmac.new(KEY, b"Q" + n + pkt, hashlib.sha256).digest()[:16])
+    return n
+
+
+def opened(d, n):
+    """The answer without its signature, or b"" when it isn't a real answer to this question."""
+    if not KEY:
+        return d
+    if d[:2] == b"AS" and len(d) >= 26 and hmac.compare_digest(hmac.new(KEY, b"R" + d[2:10] + d[10:-16], hashlib.sha256).digest()[:16], d[-16:]):
+        return d[10:-16] if d[2:10] == n else b""             # signed but for another question: a late answer
+    inc("aqua_gpu_forged_total")
+    return b""
+
+
 class Gpu:
     """One GPU node. A node gets flows only while it answers AND has the same rules file as this agent."""
     PING_EVERY, PING_TIMEOUT = 1.0, 0.3
@@ -1151,10 +1201,12 @@ class Gpu:
         """Returns (backend, rules md5) or None."""
         self.pseq = (getattr(self, "pseq", 0) + 1) & 0xFFFFFFFF
         try:
-            self.psock.send(struct.pack(HDR, b"AQ", T_PING, 0, self.pseq))
+            n = ask(self.psock, struct.pack(HDR, b"AQ", T_PING, 0, self.pseq))
             end = time.monotonic() + self.PING_TIMEOUT
             while time.monotonic() < end:
-                d = self.psock.recv(512)
+                d = opened(self.psock.recv(512), n)
+                if not d:
+                    continue
                 magic, typ, _, s = struct.unpack_from(HDR, d, 0)
                 if magic == b"AQ" and typ == T_PONG and s == self.pseq:
                     b, _, h = d[struct.calcsize(HDR):].decode().partition("|")
@@ -1198,10 +1250,12 @@ class Gpu:
 
     def verdict(self, t):
         self.seq = (self.seq + 1) & 0xFFFFFFFF
-        self.sock.send(struct.pack(HDR, b"AQ", T_REQ, 1, self.seq) + struct.pack(REQ, *t))
+        n = ask(self.sock, struct.pack(HDR, b"AQ", T_REQ, 1, self.seq) + struct.pack(REQ, *t))
         end = time.monotonic() + TIMEOUT
         while time.monotonic() < end:                       # skip stale replies from earlier timeouts
-            d = self.sock.recv(512)
+            d = opened(self.sock.recv(512), n)
+            if not d:
+                continue
             magic, typ, count, s = struct.unpack_from(HDR, d, 0)
             if magic == b"AQ" and typ == T_RSP and s == self.seq and count == 1:
                 self.miss = 0
@@ -1321,6 +1375,7 @@ class Metrics(http.server.BaseHTTPRequestHandler):
         for g in gpus:
             lines.append('aqua_gpu_node_up{node="%s"} %d' % (g.host, g.up))
             lines.append('aqua_gpu_node_rules_ok{node="%s"} %d' % (g.host, g.rules_ok))
+        lines.append("aqua_gpu_signed %d" % bool(KEY))
         lines.append("aqua_sgt_enabled %d" % (1 if sgt else 0))
         if sgt:
             lines += ['aqua_sgt_lookups_total{result="%s"} %d' % (k, v) for k, v in sorted(sgt.stats.items())]
@@ -1351,6 +1406,7 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         selftest()
     print("sgt: %s" % ("ON, source must carry a tag (radius %s)" % sgt.radius.get("host") if sgt else "off"), flush=True)
+    print("gpu messages: %s" % ("signed" if KEY else "not signed"), flush=True)
     print("agent: rules=%d md5=%s gpus=%s fail_mode=%s" % (nrules, rules_md5[:8], ",".join(GPU_HOSTS) or "none (local cpu only)", FAIL_MODE), flush=True)
     ok = [g.host for g in gpus if g.up]
     if ok:
@@ -1390,6 +1446,9 @@ put agent/aqua.nft <<'AQUA_EOF_6'
 add table inet aqua
 delete table inet aqua
 table inet aqua {
+  # one source may open 200 new connections a second (400 at once). The rest is dropped before it reaches the agent
+  # (written as a meter, because the older nft inside fw1 and fw2 crashes when it reads a set made by the agent's nft)
+  counter flooded { }
   chain input {
     type filter hook input priority 0; policy drop;
     ct state established,related accept
@@ -1403,6 +1462,7 @@ table inet aqua {
     type filter hook forward priority 0; policy drop;
     ct state invalid counter drop
     ct state established,related counter accept
+    ct state new meter flood size 65535 { ip saddr timeout 10s limit rate over 200/second burst 400 packets } counter name flooded drop
     ct state new meta l4proto { tcp, udp, icmp } counter queue num 0
     counter drop
   }
@@ -1689,11 +1749,13 @@ fw_install(){
   need_lab
   AQ="$LAB_HOME/aquafw"; unpack
   say "Checking the GPU service at $GPU_HOSTS (port $GPU_PORT)"
-  local h; for h in ${GPU_HOSTS//,/ }; do python3 - "$h" "$GPU_PORT" <<'PY' 2>/dev/null || warn "No answer from $h. Install proceeds. The agent uses the other node, or local CPU matching, until it comes up."
-import socket, struct, sys
+  local h; for h in ${GPU_HOSTS//,/ }; do python3 - "$h" "$GPU_PORT" "$LAB_HOME/fabric/data/guard/gpu.key" <<'PY' 2>/dev/null || warn "No answer from $h. Install proceeds. The agent uses the other node, or local CPU matching, until it comes up."
+import hashlib, hmac, os, socket, struct, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1.5)
-s.sendto(struct.pack("!2sBBI", b"AQ", 3, 0, 0), (sys.argv[1], int(sys.argv[2])))
-print(sys.argv[1], "answered:", s.recv(200)[8:].decode())
+q = struct.pack("!2sBBI", b"AQ", 3, 0, 0); k = sys.argv[3]; n = os.urandom(8)
+k = bytes.fromhex(open(k).read().strip()) if os.path.exists(k) else b""
+s.sendto(b"AS" + n + q + hmac.new(k, b"Q" + n + q, hashlib.sha256).digest()[:16] if k else q, (sys.argv[1], int(sys.argv[2])))
+d = s.recv(200); print(sys.argv[1], "answered:", (d[18:-16] if k else d[8:]).decode())
 PY
   done
   say "Building the agent image (lab-aquafw:1.0)"
@@ -1743,7 +1805,8 @@ fw_start(){
     drain "$f"
     "${D[@]}" rm -f "$(agent_of $f)" >/dev/null 2>&1 || true
     say "Starting the agent inside $f's network namespace (static corefw policy is replaced)"
-    "${D[@]}" run -d --name "$(agent_of $f)" --restart unless-stopped --network "container:clab-lab-$f" \
+    local k=(); [[ -f "$LAB_HOME/fabric/data/guard/signed" ]] && k=(-v "$LAB_HOME/fabric/data/guard/gpu.key:/guard/gpu.key:ro")   # see fabric/guard.sh
+    "${D[@]}" run -d --name "$(agent_of $f)" --restart unless-stopped --network "container:clab-lab-$f" "${k[@]}" \
         --cap-add NET_ADMIN --cap-add NET_RAW \
         -e GPU_HOSTS="$GPU_HOSTS" -e GPU_PORT="$GPU_PORT" -e FAIL_MODE="$FAIL_MODE" \
         -v "$LAB_HOME/aquafw/rules:/rules:ro" lab-aquafw:1.0 >/dev/null

@@ -18,6 +18,12 @@ Watch the whole lab in 75 seconds: [docs/aqua-fabric-75s.mp4](docs/aqua-fabric-7
 - **Provision page.** VLANs, subnets, ports, leaves and firewall rules from the dashboard, with a preview before anything changes.
 - **Ops agent, "Own" mode.** Claude can decide the requests that used to wait for a person, inside limits that are fixed in the code.
 
+Added later the same day, after the pictures and the video were made, so they don't show it:
+
+- **Intrusion prevention and malware checks.** Suricata runs beside each firewall, with ClamAV for files. See [Security checks behind the rules](#security-checks-behind-the-rules).
+- **Signed GPU messages.** The GPU nodes and firewalls only accept messages signed with a shared key.
+- **Flood limit.** One source can open at most 200 new connections a second.
+
 ## How it fits together
 
 ```
@@ -36,18 +42,39 @@ Watch the whole lab in 75 seconds: [docs/aqua-fabric-75s.mp4](docs/aqua-fabric-7
 
 **A new flow, step by step**
 
-1. nftables on the firewall holds the first packet.
+1. nftables on the firewall holds the first packet. A source that opens new connections too fast is dropped here.
 2. The agent asks RADIUS for the source's tag. No tag, or a tag pair the policy denies: drop.
 3. A GPU node compares all rules at once. The first matching rule in the list wins. No match: drop.
 4. If the answer is pass, the Linux kernel remembers the flow and the GPU is not asked again.
+5. If intrusion prevention is on, Suricata looks at what the rules let through and can still block it.
 
 **VXLAN.** VLAN 110 is VNI 10110 on every leaf (VLAN number + 10000), gateway 10.10.10.1 on all of them. The spines only route IP.
+
+## Security checks behind the rules
+
+`fabric/ips.sh` and `fabric/guard.sh` add these to both firewalls. They are optional, and the lab works without them.
+
+| Check | What it does |
+|---|---|
+| Intrusion prevention | Suricata 8.0.9 with the Emerging Threats Open rules. `detect` only reports. `prevent` blocks, but from the feed only the rules marked high confidence and major or critical |
+| Applications and sites | `fabric/ips/apps.yml` blocks by application or site name, whatever the port |
+| Malware | ClamAV checks files seen by Suricata and adds bad ones to a block list |
+| Signed GPU messages | HMAC-SHA256 with a random number per question, so a forged or replayed answer is ignored |
+| Flood limit | 200 new connections a second per source, 400 at once |
+
+Know the limits:
+
+- The first copy of an unknown bad file gets through. Later copies were blocked after 26 to 28 seconds.
+- It can't see inside HTTPS. It only sees the site name and other connection details.
+- If Suricata stops, traffic goes on without it. The firewall rules keep working.
+- GPU messages are signed, not encrypted. All nodes share one key.
+- ClamAV needs about 1.3 GB of memory.
 
 ## Compared with commercial firewalls
 
 ![What each firewall has](docs/what-each-firewall-has.png)
 
-Features only, taken from public documents. Nothing was measured against a commercial firewall.
+The picture was made before intrusion prevention and malware checks were added. Features only, taken from public documents. Nothing was measured against a commercial firewall.
 
 ## The dashboard
 
@@ -82,7 +109,17 @@ It asks `claude-mythos-5-2` first and uses `claude-fable-5-2` when the key has n
 | Downloads during these tests | none broke |
 | Rules pushed under traffic | 0 of 90 connections failed |
 | Lab traffic tests, firewall tests, ANTA | 6 of 6, 6 of 6, 23 passed |
-| Average GPU verdict on the live network | 0.88 ms |
+| Average GPU verdict on the live network, before signing was added | 0.88 ms |
+| Test attack, Shellshock request, EICAR test virus, blocked site | all blocked, on both firewalls |
+| Suricata stopped | normal web traffic went on |
+| Test virus inside a zip file | found by ClamAV, later copies blocked after 26 to 28 s |
+| Firewall failover during a download, intrusion prevention on | download intact, 2 of 2 |
+| Unsigned questions, and questions with a wrong key, to both GPU nodes | ignored |
+| Flood from host1 through fw1 | 462 of 1,054 new connections passed, 592 dropped |
+| Flood from host2 through fw2 | 469 of 1,170 new connections passed, 701 dropped |
+| host3 loading pages during each flood | 8 of 8 pages |
+
+The attacks were harmless test patterns made by the scripts, not real malware or a real attacker.
 
 The matching speed itself is measured in [`../gpu-rule-matching`](../gpu-rule-matching).
 
@@ -90,8 +127,9 @@ The matching speed itself is measured in [`../gpu-rule-matching`](../gpu-rule-ma
 
 - A full restart of the server with both firewalls and leaf3
 - Adding a subnet, a port or a firewall rule from the Provision page
-- A Claude approval on the live lab. Its two real decisions so far were rejections. Approval and undo were tested with simulated answers
-- Any real access point, and traffic from host3
+- A Claude approval on the live lab. All 7 of its real decisions so far on new allow rules were rejections. Approval and undo were tested with simulated answers
+- Any real access point
+- Intrusion prevention and malware checks against real attacks, and their effect on throughput
 - A third branch. The SD-WAN is built for two
 
 ## What is in this folder
@@ -99,7 +137,7 @@ The matching speed itself is measured in [`../gpu-rule-matching`](../gpu-rule-ma
 | Path | Contents |
 |---|---|
 | `scripts/` | The scripts that build and run everything. They are the originals: most files below are unpacked from them |
-| `fabric/` | Provision page, config editor and zero-touch joining of new leaves |
+| `fabric/` | Provision page, config editor and zero-touch joining of new leaves. `ips.sh` and `ips/`: intrusion prevention and malware checks. `guard.sh`: signed GPU messages and flood test |
 | `clab/`, `avd/` | The topology and network services as they run now, for reading. `lab.sh` writes the starting versions |
 | `src/agent/` | Firewall agent, watchdog (`fw_guard.py`), nftables rules, tag policy |
 | `src/console/` | Dashboard, ops agent, Claude decision container, wireless controller |
@@ -113,5 +151,9 @@ Needs a Linux server with Docker (built on Oracle Linux 9, 16 GB of memory or mo
 2. Replace the placeholder logins `change-me-lab` and `change-me-radius` everywhere in that copy. Use the same value in every file.
 3. Set your GPU machines with `GPU_HOSTS=<address>,<address>` and `GPU_USER=<login>`. The 192.168.86.x addresses are private lab defaults.
 4. `./deploy-all.sh` builds the lab. `GPU_USER=<login> ./start-all.sh` brings it back after a reboot.
+5. Optional: `./fabric/guard.sh check`, `gpu`, `install`, then `test`. It creates its own key, which stays in `fabric/data/`. The GPU machines need SSH with a key and a password-free restart of the `aquafw-gpu` service. Their addresses go in `GPU_HOSTS`, here separated by spaces.
+6. Optional: `./fabric/ips.sh check`, `install`, `test`, then `prevent`, and `av-on` for ClamAV. `IPS_UNIT=2 ./fabric/ips.sh test` tests the second firewall.
+
+A lab host without a security tag is dropped. Give a new one its tag with `./fabric/fabric.sh tag 10.10.10.13 20`.
 
 The passwords for GitLab, Nautobot and Grafana are generated on the first run and stay in `~/lab/.env`. The switches use containerlab's default login. This cleaned copy has not been installed from scratch.

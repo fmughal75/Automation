@@ -95,6 +95,22 @@ print(sum(1 for x in p.values() if x.get("peerState")=="Established"))'; }
 wait_evpn() { # wait_evpn <switch> <count> <seconds>
   local t=$((SECONDS + $3)); while [ "$SECONDS" -lt "$t" ]; do [ "$(evpn_up "$1")" -ge "$2" ] && return 0; sleep "${AQUA_POLL:-5}"; done; return 1; }
 
+tag_set() { # tag_set <address> <number, or "" to remove>: the security tag of a lab host. A host without one is dropped by the firewall
+  local f="$LAB_HOME/idp/sgt-map"; [ -s "$f" ] || { warn "There is no tag list at $f"; return 1; }
+  python3 - "$f" "$1" "${2:-}" <<'PY' || return 0
+import sys
+p,ip,t=sys.argv[1:]; m=dict(x.strip().split("=") for x in open(p).read().strip().split(",") if "=" in x); o=dict(m)
+if t: m[ip]=str(int(t))
+else: m.pop(ip,None)
+if m==o or not m: sys.exit(1)
+open(p,"w").write(",".join("%s=%s"%x for x in m.items())+"\n")
+PY
+  docker restart lab-radius >/dev/null || { warn "The tag server lab-radius didn't restart"; return 1; }; }
+tag_get() { python3 - "$LAB_HOME/idp/sgt-map" "$1" <<'PY' 2>/dev/null || true
+import sys
+print(dict(x.strip().split("=") for x in open(sys.argv[1]).read().strip().split(",") if "=" in x).get(sys.argv[2],""))
+PY
+}
 extra_routes() { # the firewall's routes back to subnets that were added later
   [ -s "$LAB_HOME/clab/aqua-routes.txt" ] || return 0; local n c
   while read -r n c; do docker exec "clab-lab-$n" sh -c "$c" </dev/null || warn "$n didn't take: $c"; done < "$LAB_HOME/clab/aqua-routes.txt"; }

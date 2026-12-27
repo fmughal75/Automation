@@ -37,6 +37,13 @@ say "3/5 AQUA-FW in line on both firewalls"
 say "4/5 Security tags on (no tag = drop)"
 ./aquafw.sh sgt-on
 
+# only after ./ips.sh install: intrusion prevention and malware checks on both firewalls, in the mode they were in
+if [[ -s fabric/data/ips/mode && "$(cat fabric/data/ips/mode)" != off ]]; then
+  say "4b/5 Intrusion prevention on both firewalls (ips.sh)"
+  ./fabric/ips.sh start || echo "!!  Intrusion prevention did not start, traffic goes on without it. Try ./fabric/ips.sh start" >&2
+fi
+[[ ! -s clab/aqua-routes.txt ]] || ./fabric/fabric.sh routes || echo "!!  Routes to added subnets are missing, run ./fabric/fabric.sh routes" >&2
+
 say "5/5 SD-WAN and the glass pane"
 ./console.sh up
 ./console.sh status

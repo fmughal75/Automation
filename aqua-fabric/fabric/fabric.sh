@@ -7,6 +7,7 @@
 #   ./fabric.sh apply <id>                            do what the preview showed, test it, roll back by itself if a test fails
 #   ./fabric.sh rollback <id>                         take a finished change back
 #   ./fabric.sh routes                                after a restart of the lab: the firewall's routes to added subnets
+#   ./fabric.sh tag 10.10.10.13 20                    give a lab host its security tag, or take it away with  tag 10.10.10.13 none
 #   ./fabric.sh status <id>  |  ./fabric.sh log       one change, or the last 20 lines of who did what
 cd "$(dirname "$(readlink -f "$0")")" || exit 1; export LAB_HOME="${LAB_HOME:-$(dirname "$PWD")}"; . ./lib.sh
 WHO="${AQUA_WHO:-$(id -un)}"; [[ "$WHO" =~ ^[A-Za-z0-9._@\\-]{1,64}$ ]] || die "Not a valid user name."; export AQUA_WHO="$WHO"
@@ -116,9 +117,10 @@ cmd_rollback() {
     audit "$WHO" "rollback $(basename "$c")" ok "$(get "$c" summary)"; fi
   st "$c" state="taken back"; say "Taken back, and the lab's own test passes"
 }
+cmd_tag() { [[ "${1:-}" =~ ^10(\.[0-9]{1,3}){3}$ && "${2:-}" =~ ^([0-9]{1,5}|none)$ ]] || die "Like: ./fabric.sh tag 10.10.10.13 20"; lock; tag_set "$1" "${2/none/}" || exit 1; audit "$WHO" "tag $1" ok "$2"; say "Tag of $1: $(tag_get "$1" | grep . || echo none)"; }
 cmd_routes() { extra_routes; }
 cmd_status() { cat "$(dir "${1:-}")/state.json"; }
 cmd_log() { if [ -f "$CHG/audit.jsonl" ]; then tail -20 "$CHG/audit.jsonl"; fi; }
 
 c="${1:-}"; shift || true
-case "$c" in show|plan|apply|rollback|routes|status|log) "cmd_$c" "$@";; *) sed -n '2,11p' fabric.sh | sed 's/^# \{0,1\}//';; esac
+case "$c" in show|plan|apply|rollback|routes|tag|status|log) "cmd_$c" "$@";; *) sed -n '2,12p' fabric.sh | sed 's/^# \{0,1\}//';; esac

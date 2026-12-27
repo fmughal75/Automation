@@ -1,0 +1,9 @@
+# What the firewall does with applications, whatever port they use. First match wins.
+# app: a name Suricata knows from the traffic itself (http, tls, ssh, dns, quic, smb, rdp, ftp, smtp, bittorrent-dht ...)
+# site: a web site by name (http and TLS), with everything under it
+# action: block or watch
+apps:
+  - { name: no-ssh-out,     app: ssh,            action: block }
+  - { name: no-torrents,    app: bittorrent-dht, action: block }
+  - { name: no-smb-out,     app: smb,            action: block }
+  - { name: test-site,      site: blocked.test,  action: block }

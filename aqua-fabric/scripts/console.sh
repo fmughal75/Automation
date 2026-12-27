@@ -637,6 +637,7 @@ DEBOUNCE = 2            # a problem must be seen on this many checks in a row be
 MAX_AUTO = 3            # automatic tries per problem in WINDOW seconds, then it goes to a human
 WINDOW = 600
 RETRY_GAP = 30
+SCAN_PORTS = 10         # more blocked ports than this from one host is a scan or a flood
 MIN_DENIES = 2          # a blocked flow must be tried this many times before we ask a human about it
 SENSITIVE = {22: "SSH", 23: "Telnet", 445: "SMB", 3389: "RDP", 5900: "VNC", 3306: "MySQL", 5432: "Postgres", 1433: "SQL Server"}
 LINE = re.compile(r"^(\S+)\s+(ALLOW|DENY)\s+rule=(\S+)\s+(\S+) > (\S+) proto=(\d+) via=(\S+)")
@@ -660,6 +661,7 @@ class Ops:
         self.seen_lines = collections.deque(maxlen=6000)
         self.agg = {}                   # (src,dst,proto,dport) -> {n, rule, last}
         self.rejected = {}              # key -> until
+        self.scans = {}                 # host -> when it was last blocked on many ports
         self.streak = collections.Counter()
         self.attempts = collections.defaultdict(list)
         self.last_try = {}
@@ -972,6 +974,17 @@ class Ops:
                 a["n"] += 1; a["info"] = (si, di, proto, 0 if proto == "icmp" else dp)
             else:
                 continue
+        ports = {}
+        for k, a in self.agg.items():
+            if k.startswith("allow:") and a["n"] > 0:
+                ports.setdefault(a["info"][0], []).append(k)
+        for si, ks in ports.items():                         # many different ports from one host is a scan or a flood, not something to allow
+            if len(ks) > SCAN_PORTS:
+                for k in ks:
+                    self.agg.pop(k)
+                if now - self.scans.get(si, 0) > 600:
+                    self.say("info", "%s was blocked on %d different ports. That looks like a scan or a flood, so I don't ask about them." % (si, len(ks)))
+                self.scans[si] = now
         for k, a in list(self.agg.items()):
             if a["n"] < MIN_DENIES or self.rejected.get(k, 0) > now:
                 continue

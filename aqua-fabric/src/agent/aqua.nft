@@ -4,6 +4,9 @@
 add table inet aqua
 delete table inet aqua
 table inet aqua {
+  # one source may open 200 new connections a second (400 at once). The rest is dropped before it reaches the agent
+  # (written as a meter, because the older nft inside fw1 and fw2 crashes when it reads a set made by the agent's nft)
+  counter flooded { }
   chain input {
     type filter hook input priority 0; policy drop;
     ct state established,related accept
@@ -17,6 +20,7 @@ table inet aqua {
     type filter hook forward priority 0; policy drop;
     ct state invalid counter drop
     ct state established,related counter accept
+    ct state new meter flood size 65535 { ip saddr timeout 10s limit rate over 200/second burst 400 packets } counter name flooded drop
     ct state new meta l4proto { tcp, udp, icmp } counter queue num 0
     counter drop
   }

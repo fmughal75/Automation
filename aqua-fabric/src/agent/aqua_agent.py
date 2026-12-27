@@ -2,7 +2,7 @@
 """AQUA-FW inline agent. Runs as a sidecar in fw1's network namespace.
 nftables sends the first packet of every NEW flow to NFQUEUE; this agent asks the GPU node for a verdict.
 Allowed flows are then tracked by the kernel, so replies and later packets never come back here."""
-import hashlib, http.server, os, socket, struct, subprocess, sys, threading, time
+import hashlib, hmac, http.server, os, socket, struct, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aqua_rules as ar
 try:
@@ -42,6 +42,30 @@ def inc(key, v=1.0):
         M[key] = M.get(key, 0.0) + v
 
 
+KEYFILE = os.environ.get("GPU_KEY", "/guard/gpu.key")        # there = every question and answer is signed, anything else is ignored
+KEY = bytes.fromhex(open(KEYFILE).read().strip()) if os.path.exists(KEYFILE) else b""
+
+
+def ask(sock, pkt):
+    """Sends one question. Returns its random number, which the answer has to carry."""
+    if not KEY:
+        sock.send(pkt)
+        return b""
+    n = os.urandom(8)
+    sock.send(b"AS" + n + pkt + hmac.new(KEY, b"Q" + n + pkt, hashlib.sha256).digest()[:16])
+    return n
+
+
+def opened(d, n):
+    """The answer without its signature, or b"" when it isn't a real answer to this question."""
+    if not KEY:
+        return d
+    if d[:2] == b"AS" and len(d) >= 26 and hmac.compare_digest(hmac.new(KEY, b"R" + d[2:10] + d[10:-16], hashlib.sha256).digest()[:16], d[-16:]):
+        return d[10:-16] if d[2:10] == n else b""             # signed but for another question: a late answer
+    inc("aqua_gpu_forged_total")
+    return b""
+
+
 class Gpu:
     """One GPU node. A node gets flows only while it answers AND has the same rules file as this agent."""
     PING_EVERY, PING_TIMEOUT = 1.0, 0.3
@@ -63,10 +87,12 @@ class Gpu:
         """Returns (backend, rules md5) or None."""
         self.pseq = (getattr(self, "pseq", 0) + 1) & 0xFFFFFFFF
         try:
-            self.psock.send(struct.pack(HDR, b"AQ", T_PING, 0, self.pseq))
+            n = ask(self.psock, struct.pack(HDR, b"AQ", T_PING, 0, self.pseq))
             end = time.monotonic() + self.PING_TIMEOUT
             while time.monotonic() < end:
-                d = self.psock.recv(512)
+                d = opened(self.psock.recv(512), n)
+                if not d:
+                    continue
                 magic, typ, _, s = struct.unpack_from(HDR, d, 0)
                 if magic == b"AQ" and typ == T_PONG and s == self.pseq:
                     b, _, h = d[struct.calcsize(HDR):].decode().partition("|")
@@ -110,10 +136,12 @@ class Gpu:
 
     def verdict(self, t):
         self.seq = (self.seq + 1) & 0xFFFFFFFF
-        self.sock.send(struct.pack(HDR, b"AQ", T_REQ, 1, self.seq) + struct.pack(REQ, *t))
+        n = ask(self.sock, struct.pack(HDR, b"AQ", T_REQ, 1, self.seq) + struct.pack(REQ, *t))
         end = time.monotonic() + TIMEOUT
         while time.monotonic() < end:                       # skip stale replies from earlier timeouts
-            d = self.sock.recv(512)
+            d = opened(self.sock.recv(512), n)
+            if not d:
+                continue
             magic, typ, count, s = struct.unpack_from(HDR, d, 0)
             if magic == b"AQ" and typ == T_RSP and s == self.seq and count == 1:
                 self.miss = 0
@@ -233,6 +261,7 @@ class Metrics(http.server.BaseHTTPRequestHandler):
         for g in gpus:
             lines.append('aqua_gpu_node_up{node="%s"} %d' % (g.host, g.up))
             lines.append('aqua_gpu_node_rules_ok{node="%s"} %d' % (g.host, g.rules_ok))
+        lines.append("aqua_gpu_signed %d" % bool(KEY))
         lines.append("aqua_sgt_enabled %d" % (1 if sgt else 0))
         if sgt:
             lines += ['aqua_sgt_lookups_total{result="%s"} %d' % (k, v) for k, v in sorted(sgt.stats.items())]
@@ -263,6 +292,7 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         selftest()
     print("sgt: %s" % ("ON, source must carry a tag (radius %s)" % sgt.radius.get("host") if sgt else "off"), flush=True)
+    print("gpu messages: %s" % ("signed" if KEY else "not signed"), flush=True)
     print("agent: rules=%d md5=%s gpus=%s fail_mode=%s" % (nrules, rules_md5[:8], ",".join(GPU_HOSTS) or "none (local cpu only)", FAIL_MODE), flush=True)
     ok = [g.host for g in gpus if g.up]
     if ok:
