@@ -1,0 +1,33 @@
+---
+tenants:
+  - name: LAB
+    mac_vrf_vni_base: 10000
+    vrfs:
+      - name: PROD
+        vrf_vni: 10
+        svis:
+          - id: 110
+            name: PROD_V110
+            enabled: true
+            ip_address_virtual: 10.10.10.1/24
+        # two active firewalls: fw1 on leaf1 Ethernet4, fw2 on leaf2 Ethernet4
+        l3_interfaces:
+          - interfaces: [Ethernet4]
+            nodes: [leaf1]
+            ip_addresses: [10.255.0.0/31]
+            description: FW1_INSIDE
+            enabled: true
+          - interfaces: [Ethernet4]
+            nodes: [leaf2]
+            ip_addresses: [10.255.0.2/31]
+            description: FW2_INSIDE
+            enabled: true
+        # default route to the own firewall, shared with every leaf through EVPN type-5.
+        # A firewall that fails drops its link, the route goes away, and the other firewall takes over.
+        static_routes:
+          - prefix: 0.0.0.0/0
+            next_hop: 10.255.0.1
+            nodes: [leaf1]
+          - prefix: 0.0.0.0/0
+            next_hop: 10.255.0.3
+            nodes: [leaf2]

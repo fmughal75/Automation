@@ -1,0 +1,133 @@
+name: lab
+
+mgmt:
+  network: lab-mgmt
+  ipv4-subnet: 172.20.20.0/24
+
+topology:
+  kinds:
+    arista_ceos:
+      image: ceos:4.37.1F
+      env:
+        CLAB_MGMT_VRF: MGMT
+    linux:
+      image: lab-node:1.0
+
+  nodes:
+    spine1: {kind: arista_ceos, mgmt-ipv4: 172.20.20.11}
+    spine2: {kind: arista_ceos, mgmt-ipv4: 172.20.20.12}
+    leaf1: {kind: arista_ceos, mgmt-ipv4: 172.20.20.21}
+    leaf2: {kind: arista_ceos, mgmt-ipv4: 172.20.20.22}
+
+    host1:
+      kind: linux
+      mgmt-ipv4: 172.20.20.101
+      exec:
+        - ip addr add 10.10.10.11/24 dev eth1
+        - ip route replace default via 10.10.10.1 dev eth1
+    host2:
+      kind: linux
+      mgmt-ipv4: 172.20.20.102
+      exec:
+        - ip addr add 10.10.10.12/24 dev eth1
+        - ip route replace default via 10.10.10.1 dev eth1
+
+    fw1:
+      kind: linux
+      mgmt-ipv4: 172.20.20.31
+      cap-add: [NET_ADMIN]
+      binds:
+        - fw1/nftables.conf:/etc/nftables.conf:ro
+      exec:
+        - sysctl -w net.ipv4.ip_forward=1
+        - ip addr add 10.255.0.1/31 dev eth1
+        - ip addr add 198.51.100.1/30 dev eth2
+        - ip route add 10.10.0.0/16 via 10.255.0.0 dev eth1
+        - nft -f /etc/nftables.conf
+
+    fw2:
+      kind: linux
+      mgmt-ipv4: 172.20.20.33
+      cap-add: [NET_ADMIN]
+      binds:
+        - fw1/nftables.conf:/etc/nftables.conf:ro
+      exec:
+        - sysctl -w net.ipv4.ip_forward=1
+        - ip addr add 10.255.0.3/31 dev eth1
+        - ip addr add 198.51.100.5/30 dev eth2
+        - ip addr add 10.255.1.1/31 dev eth3
+        - ip route add 10.10.0.0/16 via 10.255.0.2 dev eth1
+        - ip route add 198.51.100.2/32 via 198.51.100.6 dev eth2
+        - nft -f /etc/nftables.conf
+
+    inet1:
+      kind: linux
+      mgmt-ipv4: 172.20.20.32
+      exec:
+        - ip addr add 198.51.100.2/30 dev eth1
+        - ip route replace default via 198.51.100.1 dev eth1
+        - sh -c 'mkdir -p /www && echo inet1-ok > /www/index.html'
+        - httpd -p 80 -h /www
+        - httpd -p 8080 -h /www
+
+    patch1:
+      kind: linux
+      image: lab-node:1.0
+      mgmt-ipv4: 172.20.20.40
+      binds:
+        - ../fabric/data/switch/common/patch.sh:/opt/patch.sh:ro
+      exec:
+        - sh /opt/patch.sh
+      labels:
+        aqua-fabric: panel
+    leaf3:
+      kind: arista_ceos
+      mgmt-ipv4: 172.20.20.23
+      binds:
+        - ../fabric/data/switch/leaf3/ceos-config:/mnt/flash/ceos-config:ro
+        - ../fabric/data/switch/common:/opt/aqua-ztp:ro
+      exec:
+        - bash -c 'nohup python3 /opt/aqua-ztp/ztp_agent.py >/var/log/aqua-ztp.log 2>&1 &'
+      labels:
+        aqua-fabric: ztp
+    host3:
+      kind: linux
+      mgmt-ipv4: 172.20.20.103
+      exec:
+        - ip addr add 10.10.10.13/24 dev eth1
+        - ip route replace default via 10.10.10.1 dev eth1
+      labels:
+        aqua-fabric: ztp
+  links:
+    - endpoints: ["leaf1:eth1", "spine1:eth1"]
+    - endpoints: ["leaf1:eth2", "spine2:eth1"]
+    - endpoints: ["leaf2:eth1", "spine1:eth2"]
+    - endpoints: ["leaf2:eth2", "spine2:eth2"]
+    - endpoints: ["host1:eth1", "leaf1:eth3"]
+    - endpoints: ["host2:eth1", "leaf2:eth3"]
+    - endpoints: ["fw1:eth1", "leaf1:eth4"]
+    - endpoints: ["fw1:eth2", "inet1:eth1"]
+    - endpoints: ["fw2:eth1", "leaf2:eth4"]
+    - endpoints: ["fw2:eth2", "inet1:eth2"]
+    - endpoints: ["fw1:eth3", "fw2:eth3"]
+    - endpoints:
+        - spine1:eth3
+        - patch1:eth1
+    - endpoints:
+        - spine1:eth4
+        - patch1:eth3
+    - endpoints:
+        - spine2:eth3
+        - patch1:eth2
+    - endpoints:
+        - spine2:eth4
+        - patch1:eth4
+    - endpoints:
+        - leaf3:eth1
+        - patch1:eth11
+    - endpoints:
+        - leaf3:eth2
+        - patch1:eth12
+    - endpoints:
+        - leaf3:eth3
+        - host3:eth1

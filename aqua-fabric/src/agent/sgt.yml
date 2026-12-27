@@ -1,0 +1,12 @@
+# Security Group Tags for AQUA-FW. A new flow whose SOURCE has no tag is dropped before the GPU is asked.
+# Tags come from RADIUS (AD login). The agent asks RADIUS on each host's behalf, using its address.
+enabled: true
+radius: { host: 172.20.20.52, port: 1812, secret: change-me-radius, user: labuser, password: change-me-lab, timeout_ms: 1500 }
+lookup_nets: [10.10.0.0/16]        # only these addresses are looked up. Everything else counts as untagged.
+ttl: 300                           # seconds a tag is remembered
+tags: { 10: PROD, 20: DEV }
+# First match wins. src and dst can be a tag number, any, or unknown (an address outside lookup_nets).
+matrix:
+  - { src: 20, dst: 10, action: deny }       # DEV may not reach PROD
+  - { src: any, dst: any, action: allow }    # every other tagged flow continues to the IP rules
+default: deny
